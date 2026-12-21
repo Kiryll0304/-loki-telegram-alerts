@@ -1,0 +1,35 @@
+services:
+  loki:
+    image: grafana/loki:3.5.0
+    container_name: loki
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./loki/config.yml:/etc/loki/config.yml:ro
+      - loki-data:/loki
+    command: -config.file=/etc/loki/config.yml
+    restart: unless-stopped
+
+  simulator:
+    build: ./simulator
+    container_name: log-simulator
+    volumes:
+      - syslog-data:/var/log
+    restart: unless-stopped
+
+  promtail:
+    image: grafana/promtail:3.5.0
+    container_name: promtail
+    volumes:
+      - ./promtail/config.yml:/etc/promtail/config.yml:ro
+      - ./promtail/positions:/tmp
+      - syslog-data:/var/log:ro
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+      - simulator
+    restart: unless-stopped
+
+volumes:
+  loki-data:
+  syslog-data:

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Loki for error logs and send Telegram alert
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=kiryll
+WorkingDirectory=/home/kiryll/loki-telegram-alerts
+ExecStart=/home/kiryll/loki-telegram-alerts/scripts/check-errors.sh

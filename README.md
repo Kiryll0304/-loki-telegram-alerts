@@ -1,45 +1,44 @@
 # Loki Telegram Alerts
 
-A Docker-based log monitoring and alerting system built with Grafana Loki, Promtail, Bash, and Telegram Bot API.
+A Linux log monitoring and alerting system built with Docker Compose, Grafana Loki, Promtail, Bash, and Telegram Bot API.
 
-The project collects system logs from a simulated Linux application, stores them in Loki, detects error-level messages, and sends automated notifications to Telegram every 5 minutes using systemd.
+The project collects system logs from a simulated Linux application, sends them to Loki, searches for error-level events, and automatically delivers notifications to Telegram every 5 minutes using a systemd timer.
+
+## Features
+
+- Centralized log collection with Grafana Loki.
+- Log forwarding using Promtail.
+- Linux syslog simulation with INFO, WARNING, and ERROR messages.
+- Log queries through the Loki HTTP API.
+- Automatic detection of error-level log entries.
+- Telegram notifications using a Telegram bot.
+- Automated execution with systemd service and timer.
+- Secure storage of Telegram credentials in `.env`.
+- Docker Compose deployment.
 
 ## Architecture
 
 ```text
-+----------------------+
-|   Log Simulator      |
-|   Ubuntu + rsyslog   |
-+----------+-----------+
-           |
-           v
-+----------------------+
-|       Promtail       |
-|   Log collection     |
-+----------+-----------+
-           |
-           v
-+----------------------+
-|        Loki          |
-|   Log storage        |
-|   LogQL queries      |
-+----------+-----------+
-           |
-           v
-+----------------------+
-|   Bash Alert Script  |
-|   Error detection    |
-+----------+-----------+
-           |
-           v
-+----------------------+
-|    Telegram Bot      |
-|   Error notifications|
-+----------------------+
-
-       systemd timer
-       Every 5 minutes
+Linux Log Simulator
+        |
+        | syslog
+        v
+     Promtail
+        |
+        | HTTP push
+        v
+      Grafana Loki
+        |
+        | LogQL query
+        v
+  check-errors.sh
+        |
+        | Telegram Bot API
+        v
+   Telegram Alert
 ```
+
+A systemd timer executes the monitoring script every 5 minutes.
 
 ## Technologies
 
@@ -48,12 +47,11 @@ The project collects system logs from a simulated Linux application, stores them
 - Docker Compose
 - Grafana Loki 3.5.0
 - Grafana Promtail 3.5.0
-- Bash scripting
-- rsyslog
-- LogQL
+- Bash
+- curl
 - jq
+- systemd
 - Telegram Bot API
-- systemd service and timer
 
 ## Project Structure
 
@@ -68,52 +66,66 @@ loki-telegram-alerts/
 │   └── generate-logs.sh
 ├── scripts/
 │   └── check-errors.sh
+├── systemd/
+│   ├── loki-telegram-alerts.service
+│   └── loki-telegram-alerts.timer
+├── .env.example
+├── .gitignore
 ├── docker-compose.yml
-└── .gitignore
+└── README.md
 ```
 
 ## How It Works
 
-1. The log simulator generates INFO, WARNING, and ERROR messages every 30 seconds.
-2. rsyslog writes application messages to `/var/log/syslog`.
-3. Promtail collects logs from the shared Docker volume.
-4. Loki receives and stores the logs.
-5. A Bash script queries Loki for ERROR messages from the last hour.
-6. jq extracts matching log entries from the JSON response.
-7. Telegram Bot API sends an alert containing the detected errors.
-8. systemd timer automatically executes the script every 5 minutes.
+1. The log simulator generates INFO, WARNING, and ERROR messages.
+2. Rsyslog writes the messages to `/var/log/syslog`.
+3. Promtail reads the syslog file and forwards entries to Loki.
+4. Loki stores and indexes the collected logs.
+5. The Bash script queries Loki for `level=error` entries from the last hour.
+6. If matching entries are found, the script sends a Telegram notification.
+7. systemd automatically executes the script every 5 minutes.
 
-## Installation
+## Installation and Configuration
 
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/Kiryll0304/-loki-telegram-alerts.git
-cd -loki-telegram-alerts
+git clone https://github.com/Kiryll0304/-loki-telegram-alerts.git loki-telegram-alerts
+cd loki-telegram-alerts
 ```
 
-### 2. Configure Telegram Bot
+### 2. Configure Telegram credentials
 
-Create a Telegram bot using [@BotFather](https://t.me/BotFather).
+Copy the example environment file:
 
-Obtain your bot token and Telegram chat ID.
+```bash
+cp .env.example .env
+```
 
-Create a `.env` file in the project directory:
+Edit the configuration:
+
+```bash
+nano .env
+```
+
+Set your own Telegram bot credentials:
 
 ```env
 TELEGRAM_BOT_TOKEN=your_bot_token
 TELEGRAM_CHAT_ID=your_chat_id
 ```
 
-Secure the file:
+Secure the environment file:
 
 ```bash
 chmod 600 .env
 ```
 
-The `.env` file is excluded from Git using `.gitignore`.
+**Security:** Never commit `.env` to Git. The real credentials are excluded using `.gitignore`. Only `.env.example` is included in the repository.
 
-### 3. Start Docker containers
+### 3. Start the Docker stack
+
+Build and start all containers:
 
 ```bash
 docker compose up -d --build
@@ -125,7 +137,15 @@ Check running containers:
 docker ps
 ```
 
+The stack consists of:
+
+- `loki` — log storage and query engine.
+- `promtail` — log collection and forwarding.
+- `log-simulator` — generates test syslog messages.
+
 ### 4. Verify Loki
+
+Check Loki readiness:
 
 ```bash
 curl http://localhost:3100/ready
@@ -137,20 +157,27 @@ Expected response:
 ready
 ```
 
-### 5. Test log collection
+### 5. Verify log collection
+
+Check logs inside the simulator:
 
 ```bash
 docker exec log-simulator tail -n 20 /var/log/syslog
 ```
 
-Query Loki:
+Query Loki for collected syslog entries:
 
 ```bash
 curl -G -s "http://localhost:3100/loki/api/v1/query_range" \
   --data-urlencode 'query={job="syslog"}' \
   --data-urlencode 'since=1h' \
-  --data-urlencode 'limit=20'
+  --data-urlencode 'limit=20' | jq
 ```
+
+The response should contain log streams with labels such as:
+
+- `job="syslog"`
+- `service="simulator"`
 
 ### 6. Test Telegram notifications
 
@@ -160,39 +187,44 @@ Make the script executable:
 chmod +x scripts/check-errors.sh
 ```
 
-Run it manually:
+Run the monitoring script manually:
 
 ```bash
 ./scripts/check-errors.sh
 ```
 
-If ERROR messages are found, a Telegram notification will be sent.
+If error-level log entries are found, a Telegram alert is sent to the configured chat.
 
 ## systemd Automation
 
-The project uses a systemd service and timer to automate log monitoring.
+The project uses a systemd service and timer to run the monitoring script automatically every 5 minutes.
 
-The service executes:
+### 1. Install systemd unit files
 
-```text
-/home/kiryll/loki-telegram-alerts/scripts/check-errors.sh
+Copy the service and timer configurations:
+
+```bash
+sudo cp systemd/loki-telegram-alerts.service /etc/systemd/system/
+sudo cp systemd/loki-telegram-alerts.timer /etc/systemd/system/
 ```
 
-The timer configuration:
+**Important:** The provided service configuration uses `/home/kiryll/loki-telegram-alerts`. If the project is installed in another directory or under another username, update the paths and `User` value in the service file. Also update `PROJECT_DIR` in `scripts/check-errors.sh`.
 
-```ini
-[Timer]
-OnBootSec=1min
-OnUnitActiveSec=5min
-Unit=loki-telegram-alerts.service
-```
+### 2. Enable the timer
 
-Enable the timer:
+Reload systemd:
 
 ```bash
 sudo systemctl daemon-reload
+```
+
+Enable and start the timer:
+
+```bash
 sudo systemctl enable --now loki-telegram-alerts.timer
 ```
+
+### 3. Verify automation
 
 Check timer status:
 
@@ -206,13 +238,17 @@ View scheduled executions:
 systemctl list-timers --all
 ```
 
+Run the service manually:
+
+```bash
+sudo systemctl start loki-telegram-alerts.service
+```
+
 View service logs:
 
 ```bash
 sudo journalctl -u loki-telegram-alerts.service -n 30 --no-pager
 ```
-
-**Note:** If you install the project under a different user or directory, update the paths in the Bash script and systemd service accordingly.
 
 ## Monitoring and Troubleshooting
 
@@ -234,36 +270,49 @@ View Promtail logs:
 docker logs promtail --tail 30
 ```
 
+View simulator logs:
+
+```bash
+docker logs log-simulator --tail 30
+```
+
 Check Loki readiness:
 
 ```bash
 curl http://localhost:3100/ready
 ```
 
+Check the systemd timer:
+
+```bash
+systemctl list-timers --all | grep loki
+```
+
 ## Security
 
-- Telegram credentials are stored in a local `.env` file.
+- Telegram credentials are stored in `.env`.
 - `.env` is excluded from Git.
+- `.env.example` provides a safe configuration template.
 - File permissions are restricted using `chmod 600`.
-- Telegram bot tokens must never be committed to a public repository.
+- Docker configuration files are version-controlled without exposing credentials.
 
 ## Project Goals
 
-This project was created as a practical Linux System Administration and DevOps learning project.
+This project demonstrates practical Linux system administration and monitoring skills:
 
-It demonstrates hands-on experience with:
-
-- Linux log management.
-- Docker containerization.
+- Docker and Docker Compose management.
 - Centralized log collection and monitoring.
-- Bash automation.
-- REST API integration.
-- Telegram notifications.
+- Linux syslog configuration.
+- Bash scripting and API integration.
+- Log querying with Loki.
+- Telegram alert automation.
 - systemd service and timer management.
-- Git and GitHub version control.
+- Basic secrets management and Git workflow.
 
 ## Author
 
 **Kiryll Zavatskyi**
 
-GitHub: [Kiryll0304](https://github.com/Kiryll0304)
+GitHub: https://github.com/Kiryll0304
+
+
